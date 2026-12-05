@@ -308,7 +308,7 @@ mod tests {
 
         engine
             .spawn(ViewSpec {
-                page_script: Some("void 0"),
+                page_script: Some("void 0".into()),
                 ..ViewSpec::url("https://example.test")
             })
             .unwrap();

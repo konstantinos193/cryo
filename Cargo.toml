@@ -68,6 +68,10 @@ keyring = "4"
 # `WindowExtUnix::gtk_window` is the same gtk-rs wry and tao bind.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# The content blocker and cookie policy (`engine::wry_impl::network_policy`)
+# reach WebKitGTK below what wry wraps — the same 2.0 wry links, so no
+# second copy; v2_40 is the feature set wry already enables.
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
 
 # libproc for memory accounting (proc_listchildpids, proc_pid_rusage).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -119,3 +123,8 @@ embed-resource = "3.0.12"
 # it the day wry moves to a gtk that takes glib ≥ 0.20.
 [patch.crates-io]
 glib = { path = "patches/glib" }
+
+# The content-blocker test checks its url-filter regex really matches
+# what it claims to; already in the tree through other crates.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+regex = "1"

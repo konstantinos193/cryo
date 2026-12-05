@@ -17,6 +17,8 @@ mod events;
 mod extensions;
 #[cfg(target_os = "windows")]
 mod find;
+#[cfg(target_os = "linux")]
+mod network_policy;
 #[cfg(target_os = "windows")]
 mod ops;
 #[cfg(target_os = "windows")]
@@ -31,6 +33,7 @@ pub(crate) mod pump;
 #[cfg(target_os = "windows")]
 mod session_history;
 mod view;
+mod zoom;
 
 #[cfg(target_os = "windows")]
 use std::cell::RefCell;
@@ -43,18 +46,18 @@ use std::sync::{
 use raw_window_handle::{RawWindowHandle, WindowHandle};
 #[cfg(target_os = "windows")]
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
-use wry::dpi::{LogicalPosition, LogicalSize, Position, Size};
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
-use wry::{NewWindowResponse, Rect as WryRect, WebViewBuilder};
+use wry::{NewWindowResponse, WebViewBuilder};
 
 #[cfg(target_os = "windows")]
 use delay::Delayer;
 use protocol::INTERNAL_SCHEME;
 use view::{Handlers, WryView};
+use zoom::to_wry_rect;
 
 use crate::engine::{
-    ContentView, DropEvent, Engine, EngineError, PageMessage, PageResolver, Rect, ViewSpec,
+    ContentView, DropEvent, Engine, EngineError, PageMessage, PageResolver, ViewSpec,
 };
 
 pub struct WryEngine {
@@ -106,6 +109,9 @@ pub struct WryEngine {
     /// executable. Must match across every process on one browser process.
     #[cfg(target_os = "windows")]
     user_data: Option<std::path::PathBuf>,
+    /// The content blocker and cookie rule content views are given.
+    #[cfg(target_os = "linux")]
+    network: network_policy::NetworkFilters,
 }
 
 impl WryEngine {
@@ -116,9 +122,11 @@ impl WryEngine {
         #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] extensions_dir: Option<
             std::path::PathBuf,
         >,
-        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] user_data: Option<
-            std::path::PathBuf,
-        >,
+        #[cfg_attr(
+            not(any(target_os = "windows", target_os = "linux")),
+            allow(unused_variables)
+        )]
+        user_data: Option<std::path::PathBuf>,
     ) -> Self {
         Self {
             parent,
@@ -136,6 +144,10 @@ impl WryEngine {
             extension_profile: RefCell::new(None),
             #[cfg(target_os = "windows")]
             browser_process: std::cell::Cell::new(None),
+            #[cfg(target_os = "linux")]
+            network: network_policy::NetworkFilters::new(
+                user_data.as_ref().map(|d| d.join("content-filters")),
+            ),
             #[cfg(target_os = "windows")]
             user_data,
         }
@@ -160,13 +172,6 @@ impl WryEngine {
         let env = create_environment(self.user_data.as_deref())?;
         *self.environment.borrow_mut() = Some(env.clone());
         Ok(env)
-    }
-}
-
-fn to_wry_rect(r: Rect) -> WryRect {
-    WryRect {
-        position: Position::Logical(LogicalPosition::new(r.x, r.y)),
-        size: Size::Logical(LogicalSize::new(r.w, r.h)),
     }
 }
 
@@ -327,8 +332,14 @@ impl Engine for WryEngine {
         accounting::measure(complete)
     }
 
+    fn content_zoom(&self) -> f64 {
+        zoom::content_zoom()
+    }
+
     fn spawn(&self, spec: ViewSpec) -> Result<Box<dyn ContentView>, EngineError> {
         let access = spec.access;
+        #[cfg(target_os = "linux")]
+        let network = spec.network;
         let internal = Arc::new(AtomicBool::new(
             spec.url.as_deref().is_some_and(protocol::internal_url),
         ));
@@ -384,7 +395,7 @@ impl Engine for WryEngine {
             builder = builder.with_background_color(background);
         }
         if let Some(script) = spec.page_script {
-            builder = builder.with_initialization_script_for_main_only(script, true);
+            builder = builder.with_initialization_script_for_main_only(script.as_ref(), true);
         }
         if let Some(on_message) = spec.on_page_message {
             builder = builder.with_ipc_handler(move |request| {
@@ -483,6 +494,11 @@ impl Engine for WryEngine {
         #[cfg(target_os = "windows")]
         pump::swallow_paints(&self.parent, false);
         let view = view?;
+        #[cfg(target_os = "linux")]
+        if access == crate::engine::ViewAccess::Content {
+            use wry::WebViewExtUnix as _;
+            self.network.apply(&view.webview(), network);
+        }
         #[cfg(target_os = "windows")]
         if self.browser_process.get().is_none() {
             use wry::WebViewExtWindows;

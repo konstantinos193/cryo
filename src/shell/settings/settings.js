@@ -160,3 +160,32 @@
       localStorage.setItem(CUSTOM_KEY, tpl.value.trim());
     }
   });
+
+  // ---- Privacy -----------------------------------------------------
+  // Every switch is one route. The app owns the answers, so the page
+  // asks on load and repaints from the push after each change — no
+  // second copy in this origin's storage to drift from privacy.json.
+  var PRIVACY = ["trackers", "https", "parameters", "fingerprint", "gpc"];
+  function paintPrivacy(key, on) {
+    var btn = document.getElementById("privacy-" + key);
+    if (!btn) return;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+    var state = btn.querySelector(".switch-state");
+    if (state) state.textContent = on ? "On" : "Off";
+  }
+  window.__cryo_privacy = function (rows) {
+    if (!Array.isArray(rows)) return;
+    rows.forEach(function (row) {
+      paintPrivacy(row.key, !!row.on);
+    });
+  };
+  PRIVACY.forEach(function (key) {
+    var btn = document.getElementById("privacy-" + key);
+    if (!btn) return;
+    btn.onclick = function () {
+      var on = btn.getAttribute("aria-checked") === "true";
+      location.href = "/settings/privacy/" + key + "/" + (on ? "off" : "on");
+    };
+  });
+  location.href = "/settings/privacy";

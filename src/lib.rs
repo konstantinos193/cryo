@@ -23,6 +23,7 @@ pub mod instance;
 pub mod mail;
 mod memory;
 pub mod persist;
+pub mod privacy;
 pub mod shell;
 pub mod tabs;
 pub mod transfer;
@@ -93,9 +94,11 @@ fn webview_folder() -> Option<std::path::PathBuf> {
         let (home, old) = webview_places()?;
         Some(engine::wry_impl::profile_folder::current(&home, &old))
     }
+    // WebKitGTK keeps its profile in its own XDG folders; what lands
+    // here is cryo's — the compiled content-blocking rules.
     #[cfg(not(windows))]
     {
-        None
+        Some(data_dir().join("webview"))
     }
 }
 
@@ -195,7 +198,21 @@ pub(crate) fn test_dir(tag: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("cryo-{tag}-{}", std::process::id()))
 }
 
+/// Run GTK on X11 — XWayland under a Wayland session — unless the user
+/// chose a backend. Every view is a wry child view, and wry builds those
+/// only on an X11 window: on a Wayland handle the first spawn fails with
+/// "the window handle kind is not supported" and the window never opens.
+/// Must run before tao creates the event loop, which initializes GTK.
+#[cfg(target_os = "linux")]
+fn prefer_x11() {
+    if std::env::var_os("GDK_BACKEND").is_none() {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
+}
+
 pub fn run(incognito: bool, new_window: bool, open_url: Option<String>) -> anyhow::Result<()> {
+    #[cfg(target_os = "linux")]
+    prefer_x11();
     let memory_budget =
         match std::env::var("CRYO_MEMORY_BUDGET_MIB") {
             Ok(value) => memory::ByteBudget::from_mib(value.parse().map_err(|_| {
@@ -385,6 +402,7 @@ pub fn run(incognito: bool, new_window: bool, open_url: Option<String>) -> anyho
             theme_state,
             mail_dir: Some(data_dir().join("mail")),
             permissions: Some(data_dir().join("permissions.json")),
+            privacy: Some(data_dir().join("privacy.json")),
         }
     };
     let mut writers = Vec::new();

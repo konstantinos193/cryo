@@ -2,6 +2,8 @@
 //! our own types. `wry` types appear only in `wry_impl`; `fake` exists
 //! for tests. A Servo backend slots in here later without touching policy.
 
+use std::borrow::Cow;
+
 pub mod accounting;
 pub mod cryo_impl;
 pub mod fake;
@@ -162,6 +164,18 @@ pub struct Accelerator {
     pub shift: bool,
 }
 
+/// What a view's network layer refuses, decided by policy and applied by
+/// the backend beneath the page — a request a document's own code never
+/// sees, unlike anything a page script can intercept.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetworkPolicy {
+    /// Hosts, with their subdomains, a document may not load anything
+    /// from when they are third-party to it.
+    pub blocked_hosts: &'static [&'static str],
+    /// Refuse cookies set or sent by any origin other than the page's.
+    pub block_third_party_cookies: bool,
+}
+
 /// Everything needed to create a view. Handlers are called on the event
 /// loop thread.
 #[derive(Default)]
@@ -181,7 +195,13 @@ pub struct ViewSpec {
     pub on_ipc: Option<IpcHandler>,
     /// Script injected before a content document loads. Backends run it
     /// in the main frame only, keeping embedded third-party frames out.
-    pub page_script: Option<&'static str>,
+    /// `Cow` because the policy layer builds one document script from the
+    /// fixed autofill script plus the privacy settings, which are not
+    /// known until a window exists.
+    pub page_script: Option<Cow<'static, str>>,
+    /// Network-level blocking for a content document. Backends without
+    /// request filtering leave it unapplied.
+    pub network: NetworkPolicy,
     /// Messages from `window.ipc.postMessage` in a content document.
     pub on_page_message: Option<PageMessageHandler>,
     pub on_title_change: Option<TitleHandler>,
@@ -483,6 +503,15 @@ pub trait Engine {
     /// no-op; Servo calls `Servo::spin_event_loop` from here whenever the
     /// app dispatches an event or a waker-posted `EngineWake` arrives.
     fn spin_event_loop(&self) {}
+
+    /// How many window logical pixels one page CSS pixel covers. The app
+    /// lays out in CSS pixels — the chrome strip is 76 of them whatever
+    /// the engine does — so it divides the window size by this, and
+    /// backends multiply bounds back by it. 1.0 where the engine follows
+    /// the window scale alone.
+    fn content_zoom(&self) -> f64 {
+        1.0
+    }
 
     /// The browser process this window's views share — the one WebView2
     /// boots for the first view — if the backend has one yet. The warm

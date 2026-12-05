@@ -33,7 +33,7 @@ use crate::engine::{ContentView, Cookie, DownloadId, EngineError, Rect};
 
 #[cfg(target_os = "windows")]
 use super::delay::Delayer;
-use super::to_wry_rect;
+use super::zoom::to_wry_rect;
 #[cfg(target_os = "windows")]
 use super::{downloads, events, ops};
 
