@@ -484,6 +484,15 @@ pub trait Engine {
     /// app dispatches an event or a waker-posted `EngineWake` arrives.
     fn spin_event_loop(&self) {}
 
+    /// How many window logical pixels one page CSS pixel covers. The app
+    /// lays out in CSS pixels — the chrome strip is 76 of them whatever
+    /// the engine does — so it divides the window size by this, and
+    /// backends multiply bounds back by it. 1.0 where the engine follows
+    /// the window scale alone.
+    fn content_zoom(&self) -> f64 {
+        1.0
+    }
+
     /// The browser process this window's views share — the one WebView2
     /// boots for the first view — if the backend has one yet. The warm
     /// keeper (`instance::warm`) waits for it to end before booting its

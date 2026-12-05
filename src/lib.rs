@@ -195,7 +195,21 @@ pub(crate) fn test_dir(tag: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("cryo-{tag}-{}", std::process::id()))
 }
 
+/// Run GTK on X11 — XWayland under a Wayland session — unless the user
+/// chose a backend. Every view is a wry child view, and wry builds those
+/// only on an X11 window: on a Wayland handle the first spawn fails with
+/// "the window handle kind is not supported" and the window never opens.
+/// Must run before tao creates the event loop, which initializes GTK.
+#[cfg(target_os = "linux")]
+fn prefer_x11() {
+    if std::env::var_os("GDK_BACKEND").is_none() {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
+}
+
 pub fn run(incognito: bool, new_window: bool, open_url: Option<String>) -> anyhow::Result<()> {
+    #[cfg(target_os = "linux")]
+    prefer_x11();
     let memory_budget =
         match std::env::var("CRYO_MEMORY_BUDGET_MIB") {
             Ok(value) => memory::ByteBudget::from_mib(value.parse().map_err(|_| {

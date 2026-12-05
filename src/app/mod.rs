@@ -205,6 +205,8 @@ pub struct App {
     /// collection, so no map beside it can drift out of step.
     registry: Tabs,
     chrome: Box<dyn ContentView>,
+    /// Inner size in CSS pixels: tao's logical size over the engine's
+    /// content zoom, so the 76 px strip matches what the chrome draws.
     logical_size: (f64, f64),
     /// Inner size while not maximized — a maximized close reopens at
     /// this size, not at the screen's.
@@ -368,7 +370,9 @@ impl App {
         profile: Profile,
         window_state: Option<PathBuf>,
     ) -> anyhow::Result<Self> {
-        let logical = window.inner_size().to_logical::<f64>(window.scale_factor());
+        let logical = window
+            .inner_size()
+            .to_logical::<f64>(window.scale_factor() * engine.content_zoom());
         let logical_size = (logical.width, logical.height);
         let (chrome_rect, content_rect) = shell::layout(logical_size.0, logical_size.1);
 
@@ -499,11 +503,15 @@ impl App {
             Err(_) => (None, None),
         };
         let maximized = self.window.is_maximized();
+        // Sizes are kept in CSS pixels; the window reopens in tao's
+        // logical ones.
+        let zoom = self.engine.content_zoom();
         let (width, height) = if maximized {
             self.normal_size
         } else {
             self.logical_size
         };
+        let (width, height) = (width * zoom, height * zoom);
         let placement = shell::geometry::Placement {
             width,
             height,
@@ -657,7 +665,8 @@ impl App {
     }
 
     fn resize(&mut self, width_px: u32, height_px: u32) {
-        let scale = self.window.scale_factor();
+        // CSS pixels, the unit the chrome strip and views are laid out in.
+        let scale = self.window.scale_factor() * self.engine.content_zoom();
         let w = width_px as f64 / scale;
         let h = height_px as f64 / scale;
         self.logical_size = (w, h);

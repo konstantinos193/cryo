@@ -31,6 +31,7 @@ pub(crate) mod pump;
 #[cfg(target_os = "windows")]
 mod session_history;
 mod view;
+mod zoom;
 
 #[cfg(target_os = "windows")]
 use std::cell::RefCell;
@@ -43,18 +44,18 @@ use std::sync::{
 use raw_window_handle::{RawWindowHandle, WindowHandle};
 #[cfg(target_os = "windows")]
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
-use wry::dpi::{LogicalPosition, LogicalSize, Position, Size};
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
-use wry::{NewWindowResponse, Rect as WryRect, WebViewBuilder};
+use wry::{NewWindowResponse, WebViewBuilder};
 
 #[cfg(target_os = "windows")]
 use delay::Delayer;
 use protocol::INTERNAL_SCHEME;
 use view::{Handlers, WryView};
+use zoom::to_wry_rect;
 
 use crate::engine::{
-    ContentView, DropEvent, Engine, EngineError, PageMessage, PageResolver, Rect, ViewSpec,
+    ContentView, DropEvent, Engine, EngineError, PageMessage, PageResolver, ViewSpec,
 };
 
 pub struct WryEngine {
@@ -160,13 +161,6 @@ impl WryEngine {
         let env = create_environment(self.user_data.as_deref())?;
         *self.environment.borrow_mut() = Some(env.clone());
         Ok(env)
-    }
-}
-
-fn to_wry_rect(r: Rect) -> WryRect {
-    WryRect {
-        position: Position::Logical(LogicalPosition::new(r.x, r.y)),
-        size: Size::Logical(LogicalSize::new(r.w, r.h)),
     }
 }
 
@@ -325,6 +319,10 @@ impl Engine for WryEngine {
         complete: crate::engine::accounting::MemoryCallback,
     ) -> Result<(), EngineError> {
         accounting::measure(complete)
+    }
+
+    fn content_zoom(&self) -> f64 {
+        zoom::content_zoom()
     }
 
     fn spawn(&self, spec: ViewSpec) -> Result<Box<dyn ContentView>, EngineError> {
