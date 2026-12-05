@@ -30,6 +30,7 @@ mod library;
 mod mail;
 mod nav_menu;
 mod permissions;
+mod privacy;
 mod resources;
 mod site_info;
 mod suggest;
@@ -42,6 +43,7 @@ mod window;
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tao::event::{Event, WindowEvent};
@@ -55,6 +57,7 @@ use crate::engine::{
 };
 use crate::extensions::Catalogue;
 use crate::persist::Recorder;
+use crate::privacy::Shields;
 use crate::shell;
 use crate::shell::chrome::{normalize_nav_input, ChromeCommand};
 use crate::shell::pages::{self, NEW_TAB_URL};
@@ -135,6 +138,12 @@ pub enum ViewEvent {
     /// for — the window icon, and the colour the next view paints
     /// before its first frame.
     ThemePicked(Theme),
+    /// The shields changed the address the engine was about to load: load
+    /// this one instead. The request that started is cancelled, so the
+    /// dirty address never leaves the machine.
+    Rewrite(crate::privacy::Rewrite),
+    /// Settings → Privacy asked for the current switches, or moved one.
+    Privacy(crate::privacy::Request),
     /// A trusted message from the main document.
     PageMessage(PageMessage),
 }
@@ -239,6 +248,11 @@ pub struct App {
     /// File the theme pick is written to when it changes — `None` in
     /// incognito, which paints the default and leaves nothing behind.
     theme_state: Option<PathBuf>,
+    /// The shields this window reads and writes: switches, the HTTPS
+    /// upgrade ledger, and the seed a document's noise is built from.
+    /// Shared with live views — a switch change reaches their next
+    /// navigation without rebuilding them.
+    shields: Arc<Shields>,
     /// Typed inputs and visited URLs — the omnibox's memory. `None` in
     /// incognito windows: forgetting is their whole point.
     recorder: Option<Recorder>,
@@ -338,6 +352,9 @@ pub struct Profile {
     /// `permissions.json` for a normal window — remembered Allow/Block
     /// decisions per site. `None` keeps them for the window only.
     pub permissions: Option<PathBuf>,
+    /// `privacy.json` for a normal window — the shields' switches. `None`
+    /// keeps them at their defaults for the window only.
+    pub privacy: Option<PathBuf>,
 }
 
 impl Profile {
@@ -356,6 +373,7 @@ impl Profile {
             theme_state: None,
             mail_dir: None,
             permissions: None,
+            privacy: None,
         }
     }
 }
@@ -375,6 +393,8 @@ impl App {
             .to_logical::<f64>(window.scale_factor() * engine.content_zoom());
         let logical_size = (logical.width, logical.height);
         let (chrome_rect, content_rect) = shell::layout(logical_size.0, logical_size.1);
+
+        let shields = Arc::new(Shields::open(profile.privacy));
 
         // Content spawns before chrome so the chrome bar sits above it in
         // the z-order of sibling container windows.
@@ -400,6 +420,7 @@ impl App {
                 &load,
                 true,
                 profile.theme,
+                &shields,
             )
         })?;
         if let Some(tab) = registry.get_mut(first) {
@@ -423,6 +444,7 @@ impl App {
             proxy,
             registry,
             chrome,
+            shields,
             logical_size,
             normal_size: logical_size,
             window_state,
@@ -606,6 +628,8 @@ impl App {
             ViewEvent::Download(update) => self.download_update(key, update, control_flow),
             ViewEvent::DownloadFolder(choose) => self.download_folder_setting(id, choose),
             ViewEvent::ThemePicked(picked) => self.theme_setting(id, picked),
+            ViewEvent::Rewrite(rewrite) => self.on_navigation_rewrite(id, rewrite),
+            ViewEvent::Privacy(request) => self.on_privacy_request(id, request),
             ViewEvent::PageMessage(message) => self.on_page_message(id, message),
         }
     }

@@ -4,11 +4,13 @@
 //! callbacks report with, so a dropped surface's reports die at the gate
 //! in `App::on_view_event`.
 
-use std::sync::Mutex;
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
 
 use tao::event_loop::EventLoopProxy;
 
-use crate::engine::{ContentView, DropEvent, Engine, LoadFailure, Rect, ViewSpec};
+use crate::engine::{ContentView, DropEvent, Engine, LoadFailure, NetworkPolicy, Rect, ViewSpec};
+use crate::privacy::{Rewrite, Shields};
 use crate::shell::chrome::ChromeCommand;
 use crate::shell::pages::{CHROME_URL, NEW_TAB_URL};
 use crate::shell::theme::Theme;
@@ -19,6 +21,17 @@ use super::{content_url_for, post, App, AppEvent, ViewEvent, DEFAULT_URL};
 
 /// Hard bound on strip entries, live or frozen — see `tab_limit_notice`.
 const MAX_TABS: usize = 200;
+
+/// The one script a content document runs before its own code: the
+/// autofill bridge every page gets, followed by whatever the shields ask
+/// for. Both are main-world scripts because that is where the page's own
+/// code looks for them.
+fn page_script(shields: &Shields) -> Cow<'static, str> {
+    match shields.page_script() {
+        Some(privacy) => Cow::Owned(format!("{}\n{privacy}", super::autofill::PAGE_SCRIPT)),
+        None => Cow::Borrowed(super::autofill::PAGE_SCRIPT),
+    }
+}
 
 impl App {
     /// The chrome strip view: transparent so the content shows through
@@ -66,6 +79,11 @@ impl App {
     /// Spawn a content surface whose every report carries `key` — the
     /// incarnation it belongs to, so the app can tell a dead surface's
     /// late callbacks from the live one's.
+    // Each argument is a separate input the spawn needs; it is called
+    // from `App::new` before `self` exists, so it cannot read them off
+    // the app, and a struct made only to carry them would be the anemic
+    // layer AGENTS §4 rules out.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_content_view(
         engine: &dyn Engine,
         proxy: &EventLoopProxy<AppEvent>,
@@ -74,6 +92,7 @@ impl App {
         url: &str,
         visible: bool,
         theme: Theme,
+        shields: &Arc<Shields>,
     ) -> anyhow::Result<Box<dyn ContentView>> {
         let report = |proxy: &EventLoopProxy<AppEvent>| {
             let proxy = proxy.clone();
@@ -89,12 +108,17 @@ impl App {
         let fail = report(proxy);
         let permission = report(proxy);
         let nw_proxy = proxy.clone();
+        let navigation_shields = shields.clone();
         let view = engine.spawn(ViewSpec {
             access: crate::engine::ViewAccess::Content,
             bounds: content_rect,
             visible,
             background: Some(theme.content_background()),
-            page_script: Some(super::autofill::PAGE_SCRIPT),
+            page_script: Some(page_script(shields)),
+            network: NetworkPolicy {
+                blocked_hosts: shields.blocked_hosts(),
+                block_third_party_cookies: shields.blocks_third_party_cookies(),
+            },
             // New-tab, settings and error pages — never the chrome
             // document, and no `/cmd`: content views carry no `on_ipc`.
             on_page_message: Some(Box::new(move |m| page(ViewEvent::PageMessage(m)))),
@@ -109,6 +133,17 @@ impl App {
                 // what the next view paints before its first frame.
                 if let Some(picked) = settings::theme_request(&uri) {
                     nav(ViewEvent::ThemePicked(picked));
+                    return false;
+                }
+                if let Some(request) = settings::privacy_request(&uri) {
+                    nav(ViewEvent::Privacy(request));
+                    return false;
+                }
+                // A shields rewrite is a navigation the reader meant, with
+                // the trackers taken off. Cancel the dirty request and
+                // load the clean address instead.
+                if let Some(rewrite) = navigation_shields.rewrite(&uri) {
+                    nav(ViewEvent::Rewrite(rewrite));
                     return false;
                 }
                 nav(ViewEvent::Navigated(uri));
@@ -148,6 +183,7 @@ impl App {
     /// does.
     pub(super) fn open_tab(&mut self, domain: String, load: &str) -> anyhow::Result<TabId> {
         let (_, content_rect) = shell::layout(self.logical_size.0, self.logical_size.1);
+        let shields = self.shields.clone();
         let id = self.registry.create_with(domain, |key| {
             Self::spawn_content_view(
                 &*self.engine,
@@ -157,6 +193,7 @@ impl App {
                 load,
                 false,
                 self.theme,
+                &shields,
             )
         })?;
         self.adopt_view(id)?;
@@ -167,6 +204,7 @@ impl App {
     /// own surface. The new tab comes up hidden, like `open_tab`'s.
     pub(super) fn duplicate_tab(&mut self, id: TabId) -> anyhow::Result<TabId> {
         let (_, content_rect) = shell::layout(self.logical_size.0, self.logical_size.1);
+        let shields = self.shields.clone();
         let dup = self.registry.duplicate_with(id, |key, url| {
             let load = content_url_for(url);
             Self::spawn_content_view(
@@ -177,6 +215,7 @@ impl App {
                 load,
                 false,
                 self.theme,
+                &shields,
             )
         })?;
         self.adopt_view(dup)?;
@@ -230,6 +269,7 @@ impl App {
         let zoom = snap.map(|s| s.zoom).unwrap_or(1.0);
         let muted = snap.map(|s| s.muted).unwrap_or(false);
         let theme = self.theme;
+        let shields = self.shields.clone();
         let (_, content_rect) = shell::layout(self.logical_size.0, self.logical_size.1);
         self.registry.restore_with(id, |key| {
             let view = Self::spawn_content_view(
@@ -240,6 +280,7 @@ impl App {
                 &load,
                 false,
                 theme,
+                &shields,
             )?;
             if zoom != 1.0 {
                 view.set_zoom_factor(zoom)?;
@@ -330,6 +371,22 @@ impl App {
     /// internal URLs are never recorded, the error page cannot become a
     /// tab's address and send the next failure back to itself.
     pub(super) fn show_error(&mut self, id: TabId, failure: LoadFailure) -> anyhow::Result<()> {
+        // HTTPS-first: the shields moved this navigation to `https`; the
+        // host did not answer. Retry its `http` address once rather than
+        // paint an error over a site that works without TLS, and stop
+        // upgrading that host for the rest of the window.
+        let transport = matches!(
+            failure,
+            LoadFailure::ConnectionFailed | LoadFailure::TimedOut | LoadFailure::HostNotFound
+        );
+        if let Some(tab) = self.registry.get(id) {
+            if let Some(fallback) = self.shields.fallback(tab.url(), transport) {
+                if let Some(view) = tab.view() {
+                    view.load_url(&fallback)?;
+                }
+                return Ok(());
+            }
+        }
         let Some(tab) = self.registry.get(id) else {
             return Ok(());
         };
@@ -398,6 +455,20 @@ impl App {
         self.focus_address_bar()
     }
 
+    /// Load the address the shields built in place of the one the engine
+    /// started on. The tab's own address moves when the new navigation
+    /// commits, exactly as it would for a link.
+    pub(super) fn on_navigation_rewrite(
+        &mut self,
+        id: TabId,
+        rewrite: Rewrite,
+    ) -> anyhow::Result<()> {
+        if let Some(view) = self.view_of(id) {
+            view.load_url(&rewrite.target)?;
+        }
+        Ok(())
+    }
+
     /// Bring back the most recently closed tab — `activate` respawns the
     /// surface, so a tab that was closed while frozen comes back through
     /// the same restore path.
@@ -437,5 +508,38 @@ impl App {
                 "cryo keeps at most {MAX_TABS} tabs — close or freeze some first."
             )],
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::privacy::{Settings, Switch};
+
+    #[test]
+    fn a_page_always_gets_the_autofill_bridge_and_shields_when_they_are_on() {
+        let shields = Shields::open(None);
+        let script = page_script(&shields);
+        assert!(script.contains("installRequestFirewall(CFG);"));
+        assert!(script.starts_with(super::super::autofill::PAGE_SCRIPT));
+    }
+
+    #[test]
+    fn turning_every_injected_protection_off_leaves_only_the_bridge() {
+        let shields = Shields::open(None);
+        for switch in [Switch::Trackers, Switch::Fingerprint, Switch::Gpc] {
+            shields.set(switch, false);
+        }
+        assert_eq!(
+            page_script(&shields),
+            Cow::Borrowed(super::super::autofill::PAGE_SCRIPT)
+        );
+    }
+
+    /// The defaults are the ones a fresh profile ships with; a test that
+    /// changes them must not depend on `Settings`'s private shape.
+    #[test]
+    fn the_default_shields_are_all_on() {
+        assert_eq!(Shields::open(None).settings(), Settings::default());
     }
 }

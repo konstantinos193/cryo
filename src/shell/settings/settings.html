@@ -43,6 +43,40 @@
     </td></tr>
   </table>
 
+  <h2>Privacy</h2>
+  <table>
+    <tr><td class="k">Block trackers</td><td>
+      <button class="switch" id="privacy-trackers" type="button" role="switch" aria-checked="false">
+        <span class="track" aria-hidden="true"></span><span class="switch-state">Off</span>
+      </button>
+      <div class="note">Page scripts may not contact known ad, analytics and session-replay hosts. Requests the document itself loads as images or frames are not covered, because this engine exposes no resource interception.</div>
+    </td></tr>
+    <tr><td class="k">HTTPS-first</td><td>
+      <button class="switch" id="privacy-https" type="button" role="switch" aria-checked="false">
+        <span class="track" aria-hidden="true"></span><span class="switch-state">Off</span>
+      </button>
+      <div class="note">An <code>http://</code> address is fetched over <code>https://</code> first. If the host does not answer, cryo falls back to plain <code>http</code> once and stops upgrading that host for this window.</div>
+    </td></tr>
+    <tr><td class="k">Tracking parameters</td><td>
+      <button class="switch" id="privacy-parameters" type="button" role="switch" aria-checked="false">
+        <span class="track" aria-hidden="true"></span><span class="switch-state">Off</span>
+      </button>
+      <div class="note">Removes <code>utm_*</code>, <code>fbclid</code>, <code>gclid</code> and similar campaign tags before the request is sent, and unwraps known click-counting redirect links.</div>
+    </td></tr>
+    <tr><td class="k">Fingerprint protection</td><td>
+      <button class="switch" id="privacy-fingerprint" type="button" role="switch" aria-checked="false">
+        <span class="track" aria-hidden="true"></span><span class="switch-state">Off</span>
+      </button>
+      <div class="note">Adds a tiny, per-window perturbation to canvas and WebGL reads and reports a common CPU, memory and GPU instead of this machine's. Applies to pages loaded after a change.</div>
+    </td></tr>
+    <tr><td class="k">Global Privacy Control</td><td>
+      <button class="switch" id="privacy-gpc" type="button" role="switch" aria-checked="false">
+        <span class="track" aria-hidden="true"></span><span class="switch-state">Off</span>
+      </button>
+      <div class="note">Tells pages and their scripts that this browser does not consent to the sale or sharing of its data. The <code>Sec-GPC</code> request header is not sent on this engine.</div>
+    </td></tr>
+  </table>
+
   <h2>Downloads</h2>
   <table>
     <tr><td class="k">Download folder</td><td>

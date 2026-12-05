@@ -33,6 +33,31 @@
   input[type="text"]::placeholder { color: var(--tx3); }
   .note { color: var(--tx2); margin-top: 8px; }
   code { color: var(--accent); }
+  /* A switch is one control, not a checkbox with a stylesheet: the
+     settings document paints its state from the app's push, so the
+     button says On/Off in words as well as in colour. */
+  .switch {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 7px 12px 7px 8px; border: 1px solid var(--line);
+    border-radius: 999px; background: var(--bg0); color: var(--tx2);
+    font: inherit; cursor: pointer;
+    transition: border-color .12s ease, color .12s ease;
+  }
+  .switch:hover { border-color: var(--line-strong); color: var(--tx); }
+  .switch .track {
+    position: relative; width: 30px; height: 16px; flex: none;
+    border: 1px solid var(--line); border-radius: 999px;
+    background: var(--bg2); transition: background .15s ease, border-color .15s ease;
+  }
+  .switch .track::after {
+    content: ''; position: absolute; top: 1px; left: 1px;
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--tx3); transition: transform .15s ease, background .15s ease;
+  }
+  .switch.on { border-color: var(--accent-deep); color: var(--tx); }
+  .switch.on .track { background: var(--accent-deep); border-color: var(--accent); }
+  .switch.on .track::after { transform: translateX(14px); background: var(--bg0); }
+  .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   /* Same custom-dropdown pattern the chrome library uses — a native
      <select> popup can't carry this theme. */
   .xdrop { position: relative; display: inline-block; }

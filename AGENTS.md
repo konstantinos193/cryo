@@ -121,6 +121,9 @@ value objects, aggregates, domain services. That's it.
   body sanitization and the single worker thread all network traffic
   lives on; the `/mail` page is a `shell` document, the engine never
   sees a socket),
+  `privacy` (the shields — what a URL loses before it is fetched, which
+  hosts are refused, what a document may learn about the reader; it
+  decides, and the engine applies a `NetworkPolicy` it never chose),
   `instance` (single-instance handoff), `update` (self-update), `account` (Google
   session detection — HTTP and foreign-wire parsing are session
   plumbing, not window UI, so it is not `shell`). `memory` is the
