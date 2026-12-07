@@ -383,6 +383,13 @@ impl ContentView for WryView {
     }
 
     fn set_bounds(&self, bounds: Rect) -> Result<(), EngineError> {
+        #[cfg(target_os = "linux")]
+        {
+            use wry::WebViewExtUnix as _;
+            if super::zoom::place(&self.view.webview(), bounds) {
+                return Ok(());
+            }
+        }
         self.view
             .set_bounds(to_wry_rect(bounds))
             .map_err(|e| EngineError::Layout(e.to_string()))
@@ -395,10 +402,10 @@ impl ContentView for WryView {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            // wry child views are sibling X11 windows stacked in mapping
-            // order, and wry offers no sibling restack: XMapWindow puts
-            // this view on top, but only after an unmap — a hide/show
-            // pair is the raise.
+            // On Linux the views are sibling widgets in one gtk::Layout,
+            // each on its own GdkWindow, and showing a widget maps that
+            // window with gdk_window_show, which also raises it. wry
+            // offers no restack, so a hide/show pair is the raise.
             let layout = |e: wry::Error| EngineError::Layout(e.to_string());
             self.view.set_visible(false).map_err(layout)?;
             self.view.set_visible(true).map_err(layout)
