@@ -18,6 +18,10 @@
 
 ### Fixed
 
+- Linux: clicks reach the window again. Every view was a wry X11 child
+  window that selected no input events, so the tab strip and pages drew
+  but nothing in them could be clicked. Views are now GTK widgets in a
+  `gtk::Layout` inside the window (#53).
 - Linux: cryo opens on a Wayland session instead of exiting at launch.
   wry builds child views only on an X11 window, so GTK runs on XWayland
   unless `GDK_BACKEND` is set by the user.
