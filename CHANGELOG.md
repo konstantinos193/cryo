@@ -5,7 +5,7 @@
 ### Added
 
 - Privacy shields: a Settings > Privacy section with five switches,
-  stored in `privacy.json` — block trackers, upgrade to HTTPS, strip
+  stored in `privacy.json`: block trackers, upgrade to HTTPS, strip
   tracking parameters, fingerprint protection and Global Privacy Control.
   Navigations are rewritten before the engine fetches them; a document
   script adds fingerprint noise, GPC/DNT and a request firewall for page
@@ -22,9 +22,9 @@
   wry builds child views only on an X11 window, so GTK runs on XWayland
   unless `GDK_BACKEND` is set by the user.
 - Linux: at fractional scaling (e.g. KDE at 130%) the page no longer
-  covers the bookmarks bar — WebKitGTK's font-DPI content zoom is now
-  read once and used for layout — and the window no longer shrinks on
-  every launch.
+  covers the bookmarks bar, and the window no longer shrinks on every
+  launch. WebKitGTK's font-DPI content zoom is now read once and used
+  for layout.
 
 ## 0.21.0
 
