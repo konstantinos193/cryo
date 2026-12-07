@@ -198,16 +198,33 @@ pub(crate) fn test_dir(tag: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("cryo-{tag}-{}", std::process::id()))
 }
 
-/// Run GTK on X11 — XWayland under a Wayland session — unless the user
-/// chose a backend. Every view is a wry child view, and wry builds those
-/// only on an X11 window: on a Wayland handle the first spawn fails with
-/// "the window handle kind is not supported" and the window never opens.
-/// Must run before tao creates the event loop, which initializes GTK.
+/// Run GTK on X11 (XWayland under a Wayland session) unless the user
+/// chose a backend. Views used to be wry X11 child windows, which fail on
+/// a Wayland handle; they are GTK widgets now (`view_container`) and need
+/// no X11, but the fractional-scaling layout (`content_zoom`) has only
+/// been measured on XWayland, so X11 stays the default until it is
+/// measured on native Wayland. Must run before tao creates the event
+/// loop, which initializes GTK.
 #[cfg(target_os = "linux")]
 fn prefer_x11() {
     if std::env::var_os("GDK_BACKEND").is_none() {
         std::env::set_var("GDK_BACKEND", "x11");
     }
+}
+
+/// The GTK container a window's views are built into: a `gtk::Layout`
+/// filling tao's default box. See `WryEngine::with_view_container`.
+#[cfg(target_os = "linux")]
+fn view_container(window: &tao::window::Window) -> anyhow::Result<gtk::Layout> {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix as _;
+    let vbox = window
+        .default_vbox()
+        .ok_or_else(|| anyhow::anyhow!("the window has no default GTK box"))?;
+    let layout = gtk::Layout::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+    vbox.pack_start(&layout, true, true, 0);
+    layout.show();
+    Ok(layout)
 }
 
 pub fn run(incognito: bool, new_window: bool, open_url: Option<String>) -> anyhow::Result<()> {
@@ -332,13 +349,16 @@ pub fn run(incognito: bool, new_window: bool, open_url: Option<String>) -> anyho
     // loads none: an extension sees the pages it is granted, and a private
     // window is not the place to decide that on the user's behalf.
     let extensions_dir = (!incognito).then(|| extensions::Catalogue::new(extensions_root()));
-    let engine: Rc<dyn Engine> = Rc::new(WryEngine::new(
+    let engine = WryEngine::new(
         window.window_handle()?.as_raw(),
         shell::pages::internal_page,
         incognito,
         extensions_dir.as_ref().map(|c| c.root().to_path_buf()),
         webview_folder(),
-    ));
+    );
+    #[cfg(target_os = "linux")]
+    let engine = engine.with_view_container(view_container(&window)?);
+    let engine: Rc<dyn Engine> = Rc::new(engine);
     #[cfg(feature = "servo-engine")]
     let engine: Rc<dyn Engine> = {
         use raw_window_handle::HasDisplayHandle;

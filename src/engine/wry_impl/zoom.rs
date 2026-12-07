@@ -41,6 +41,31 @@ pub(super) fn to_wry_rect(r: Rect) -> WryRect {
     }
 }
 
+/// Put a view's widget at `r` (CSS pixels) inside the `gtk::Layout` the
+/// engine builds views into. Returns false for a view with no such parent.
+///
+/// The Layout itself is the reason: a `gtk::Fixed`, wry's suggestion,
+/// takes its children's size requests as its own minimum, so a window
+/// whose content view filled it could never be made smaller again. A
+/// Layout asks for nothing and gives each child its size request at the
+/// position it holds, so both are set here and survive GTK's next
+/// allocation pass, which a one-off `size_allocate` would not.
+#[cfg(target_os = "linux")]
+pub(super) fn place(webview: &webkit2gtk::WebView, r: Rect) -> bool {
+    use gtk::prelude::*;
+    let Some(layout) = webview
+        .parent()
+        .and_then(|p| p.downcast::<gtk::Layout>().ok())
+    else {
+        return false;
+    };
+    let z = content_zoom();
+    let px = |v: f64| (v * z).round() as i32;
+    layout.move_(webview, px(r.x), px(r.y));
+    webview.set_size_request(px(r.w).max(1), px(r.h).max(1));
+    true
+}
+
 /// `gtk-xft-dpi` is DPI × 1024; GTK reports -1 when nothing set it,
 /// which WebKitGTK reads as the 96 DPI baseline.
 #[cfg(any(target_os = "linux", test))]

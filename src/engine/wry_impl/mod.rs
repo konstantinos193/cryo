@@ -112,6 +112,13 @@ pub struct WryEngine {
     /// The content blocker and cookie rule content views are given.
     #[cfg(target_os = "linux")]
     network: network_policy::NetworkFilters,
+    /// The GTK container views are built into, inside the window that
+    /// `parent` names. `None` falls back to wry's X11 child windows,
+    /// which draw but never receive a click: wry wraps a bare
+    /// `XCreateSimpleWindow` that selects no input events, and GTK's
+    /// client-side child windows below it see none.
+    #[cfg(target_os = "linux")]
+    container: Option<gtk::Layout>,
 }
 
 impl WryEngine {
@@ -148,9 +155,20 @@ impl WryEngine {
             network: network_policy::NetworkFilters::new(
                 user_data.as_ref().map(|d| d.join("content-filters")),
             ),
+            #[cfg(target_os = "linux")]
+            container: None,
             #[cfg(target_os = "windows")]
             user_data,
         }
+    }
+
+    /// Build every view into `container` as a GTK widget rather than as
+    /// an X11 child window. Widgets get the window's input like any other
+    /// GTK child, and need no X11, so they work on Wayland too.
+    #[cfg(target_os = "linux")]
+    pub fn with_view_container(mut self, container: gtk::Layout) -> Self {
+        self.container = Some(container);
+        self
     }
 
     /// The profile to ask about extensions, if a view has given us one yet.
@@ -340,6 +358,8 @@ impl Engine for WryEngine {
         let access = spec.access;
         #[cfg(target_os = "linux")]
         let network = spec.network;
+        #[cfg(target_os = "linux")]
+        let bounds = spec.bounds;
         let internal = Arc::new(AtomicBool::new(
             spec.url.as_deref().is_some_and(protocol::internal_url),
         ));
@@ -488,9 +508,21 @@ impl Engine for WryEngine {
         // SAFETY: `parent` is the handle of the window `App` owns for the
         // whole event loop — no spawn can outlive it.
         let parent = unsafe { WindowHandle::borrow_raw(self.parent) };
-        let view = builder
-            .build_as_child(&parent)
-            .map_err(|e| EngineError::Spawn(e.to_string()));
+        #[cfg(target_os = "linux")]
+        let built = match &self.container {
+            Some(container) => {
+                use wry::{WebViewBuilderExtUnix as _, WebViewExtUnix as _};
+                // wry places a widget only inside a gtk::Fixed; in the
+                // Layout it lands at the origin until placed here.
+                builder.build_gtk(container).inspect(|view| {
+                    zoom::place(&view.webview(), bounds);
+                })
+            }
+            None => builder.build_as_child(&parent),
+        };
+        #[cfg(not(target_os = "linux"))]
+        let built = builder.build_as_child(&parent);
+        let view = built.map_err(|e| EngineError::Spawn(e.to_string()));
         #[cfg(target_os = "windows")]
         pump::swallow_paints(&self.parent, false);
         let view = view?;
